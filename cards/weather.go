@@ -34,6 +34,8 @@ type WeatherSpec struct {
 	Fire      string   `json:"fire"`       // fire danger rating, e.g. "Moderate" (Australian ratings)
 	FireColor *RGB     `json:"fire_color"` // the rating's official colour
 	Warnings  int      `json:"warnings"`   // weather warnings in force
+	// Lights: fairy lights strung across the top of the sky (for the festive season), in the day's colours.
+	Lights bool `json:"lights"`
 
 	// How the info strip under the sky is shown. Pages are named (see pageOrder); left out: all of them, in that
 	// order (each only when there is data for it).
@@ -547,6 +549,9 @@ func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
 
 	if w.cond == "exceptional" {
 		c.warning(16, 0, 0.5+0.5*math.Sin(t*3.5))
+	}
+	if w.spec.Lights {
+		c.fairyLights(t, daySeed(now.In(w.loc)))
 	}
 	w.drawGround(c, now, t, day)
 }

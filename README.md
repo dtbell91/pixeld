@@ -11,7 +11,8 @@ Assistant integration (its `pixeld` connection type).
 
 - **Panel:** a bit-exact framebuffer encoder for the panel (`panel`), a playlist/compositor that rotates
   content on the light and resumes after interruptions (`player`), and cards drawn on the light (`cards`):
-  a clock, and live weather and forecast scenes drawn from the weather data Home Assistant sends (see below).
+  a clock, live weather and forecast scenes drawn from the weather data Home Assistant sends, and festive
+  scenes for Christmas and New Year (see below).
 - **Home Assistant over MQTT** (`px/*` topics): state, playlist (next / previous / go to an item / hold it), show, content (PNG, full-colour APNG,
   JPEG or GIF) delivered by SHA-256 and cached on the light, telemetry, buttons, headphone jack.
 - **Voice satellite** over the ESPHome native API (`:6053`), added by Home Assistant's ESPHome
@@ -63,6 +64,19 @@ under them, the date over the horizon.
 The forecast card shows up to three `days` (condition, high, low, rain chance as a bar, day name), with the
 icons animating live and today's icon turning to night after sunset. `page_seconds` (4) sets how long the highs and lows, then the days
 and rain chances, show.
+
+`lights: true` on a weather card (or a clock's `weather`) strings fairy lights across the top of the sky.
+
+## Festive card
+
+`{"type": "festive", ...}` draws Christmas and New Year scenes live, procedurally like the weather, so they change
+from day to day of December and from one showing to the next: `tree` (fairy lights in the day's colours and
+patterns, and a present more under it every few days), `advent` (a door opened for every day, today's swinging
+open, the sleeps to Christmas), `sleigh` (Santa over a different snowy town each day, the moon at its real phase),
+`fireplace` (`stockings`, full on Christmas morning), `elf` (in a new spot every time the scene comes back) and
+`fireworks`. `scenes` picks them (left out: the date's own, shuffled daily), `scene_seconds` (15) moves on while on
+screen, and each time the card comes back on screen it shows the next. `message` (`message_color`) scrolls along the
+bottom; left out, the big days have their own. `tz`, `lat` and `lon` as for the weather.
 
 `go run ./cmd/cardpreview -frames 6 -step 1s '{"type":"weather",...}'` draws a card over time to a PNG (or
 `-gif out.gif` as an animation).

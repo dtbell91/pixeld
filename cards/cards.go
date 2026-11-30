@@ -29,7 +29,7 @@ type Card struct {
 }
 
 // Types are the card types this build draws (announced to Home Assistant in px/info).
-var Types = []string{"clock", "weather", "forecast"}
+var Types = []string{"clock", "weather", "forecast", "festive"}
 
 // New builds a card from its JSON spec: {"type": "clock", ...}.
 func New(spec json.RawMessage, env Env) (*Card, error) {
@@ -67,6 +67,16 @@ func New(spec json.RawMessage, env Env) (*Card, error) {
 			return nil, err
 		}
 		f, err := NewForecast(s)
+		if err != nil {
+			return nil, err
+		}
+		return &Card{Render: f.Render}, nil
+	case "festive":
+		var s FestiveSpec
+		if err := json.Unmarshal(spec, &s); err != nil {
+			return nil, err
+		}
+		f, err := NewFestive(s)
 		if err != nil {
 			return nil, err
 		}
