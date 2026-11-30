@@ -76,7 +76,7 @@ func treeScene(c *canvas, s *scene) {
 		y := y0 + 6 + unit(s.seed+20, i)*(y1-y0-8)
 		w, _ := hw(y)
 		x := cx + (unit(s.seed+21, i)*2-1)*math.Max(0, w-2)
-		k := baubleCols[(int(mix(s.seed, 22))+i)%len(baubleCols)]
+		k := baubleCols[(pick(mix(s.seed, 22), len(baubleCols))+i)%len(baubleCols)]
 		bx, by := int(math.Round(x)), int(math.Round(y))
 		c.blend(bx, by, lerpc(k, white, 0.45), 1)
 		c.blend(bx+1, by, k, 1)
@@ -88,8 +88,8 @@ func treeScene(c *canvas, s *scene) {
 	}
 
 	// the lights spiral round the tree; only the ones in front show
-	set := lightSets[(int(mix(s.seed, 5))+s.visit)%len(lightSets)]
-	pattern := (int(mix(s.seed, 4)) + int(s.t/10)) % 5
+	set := lightSets[(pick(mix(s.seed, 5), len(lightSets))+s.visit)%len(lightSets)]
+	pattern := (pick(mix(s.seed, 4), 5) + int(s.t/10)) % 5
 	turns := 3.0 + float64(mix(s.seed, 3)%2)
 	const nl = 46
 	for k := 0; k < nl; k++ {
@@ -620,7 +620,7 @@ func fireplaceScene(c *canvas, s *scene) {
 	full := s.month == 12 && s.day >= 25 && s.day <= 26
 	for i := 0; i < n; i++ {
 		x := 3 + int(math.Round((float64(i)+0.5)*26/float64(n))) - 2
-		pair := stockingCols[(int(mix(s.year, 85))+i)%len(stockingCols)]
+		pair := stockingCols[(pick(mix(s.year, 85), len(stockingCols))+i)%len(stockingCols)]
 		for j, r := range stockingRows {
 			k := pair[0]
 			if j%2 == 0 {
@@ -739,7 +739,7 @@ func elfScene(c *canvas, s *scene) {
 		c.dot(float64(x), y, col{30, 100, 45}, 1, false, false)
 		c.dot(float64(x), y+0.6, col{20, 70, 30}, 0.6, false, false)
 	}
-	set := lightSets[(int(mix(s.seed, 95)))%len(lightSets)]
+	set := lightSets[pick(mix(s.seed, 95), len(lightSets))]
 	for i := 0; i < 9; i++ {
 		x := 2 + i*3 + i/3
 		u := frac((float64(x) - 1) / 9.67)

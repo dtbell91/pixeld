@@ -19,6 +19,8 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
+      # the light is 32-bit (armv7): int is 32 bits there, so test the portable packages as 386 as well
+      - run: GOARCH=386 go test $(go list ./... | grep -v -e /bt$ -e /cmd/pixeld$)
       - name: build armv7
         env:
           GOOS: linux

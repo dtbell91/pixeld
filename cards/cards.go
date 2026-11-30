@@ -3,6 +3,8 @@ package cards
 import (
 	"encoding/json"
 	"fmt"
+	"log"
+	"runtime/debug"
 	"time"
 
 	"pixeld/panel"
@@ -31,8 +33,30 @@ type Card struct {
 // Types are the card types this build draws (announced to Home Assistant in px/info).
 var Types = []string{"clock", "weather", "forecast", "festive"}
 
-// New builds a card from its JSON spec: {"type": "clock", ...}.
+// New builds a card from its JSON spec: {"type": "clock", ...}. A card that panics while drawing shows a blank
+// frame (and is logged) rather than taking pixeld down with it.
 func New(spec json.RawMessage, env Env) (*Card, error) {
+	c, err := newCard(spec, env)
+	if err != nil {
+		return nil, err
+	}
+	render, logged := c.Render, false
+	c.Render = func(now time.Time) (f *panel.Frame, next time.Time) {
+		defer func() {
+			if r := recover(); r != nil {
+				if !logged {
+					log.Printf("cards: drawing %s: %v\n%s", spec, r, debug.Stack())
+					logged = true
+				}
+				f, next = &panel.Frame{}, now.Add(time.Second)
+			}
+		}()
+		return render(now)
+	}
+	return c, nil
+}
+
+func newCard(spec json.RawMessage, env Env) (*Card, error) {
 	var head struct {
 		Type string `json:"type"`
 	}

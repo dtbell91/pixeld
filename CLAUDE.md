@@ -9,6 +9,9 @@ without Home Assistant sending anything.
 
 - `paint.go`: the float `canvas` (`blend`, additive `glow`, sub-pixel `dot`) and the shared shapes: shaded
   cloud `puff`, `sun`, `moon` at its phase, `rain` / `snow` / `hail`, `bolt`, `gust`, `fog`, text.
+- The light is armv7: `int` is 32 bits. Never `int(mix(...)) % n` (negative half the time, an index out of
+  range crashes pixeld); use `pick(mix(...), n)` or take `% uint32(n)` first. CI also runs the tests as
+  `GOARCH=386`; do the same locally (`GOARCH=386 go test ./cards`).
 - Randomness is always `mix(a, b)` / `unit(a, b)` (hashes), never `math/rand`: the same inputs give the same
   frame, which is what makes the scenes stable from frame to frame and testable. Seed with the day
   (`daySeed`), a time window (`int(t / period)`) or a counter to get variety that holds still in between.

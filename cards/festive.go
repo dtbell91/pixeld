@@ -274,6 +274,10 @@ func (c *canvas) sprite(rows []string, x, y int, pal map[byte]col, flip bool, a 
 	}
 }
 
+// pick is a hash as an index 0..n-1. Take the remainder before converting: on the light (armv7) int is 32 bits,
+// and int(h) of a hash is negative half the time.
+func pick(h uint32, n int) int { return int(h % uint32(n)) }
+
 // gradient fills the panel from top to bottom.
 func (c *canvas) gradient(top, bottom col) {
 	for y := range c {

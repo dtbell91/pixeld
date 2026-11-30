@@ -30,6 +30,9 @@ func TestFestiveScenesRender(t *testing.T) {
 		time.Date(2026, 12, 24, 21, 0, 0, 0, time.UTC), time.Date(2026, 12, 25, 6, 0, 0, 0, time.UTC),
 		time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 30, 0, 0, time.UTC),
 	}
+	for d := 1; d <= 31; d++ { // every day of December (the hashes change with the date)
+		days = append(days, time.Date(2026, 12, d, 19, 0, 0, 0, time.UTC))
+	}
 	for _, name := range FestiveScenes {
 		if festiveScenes[name] == nil {
 			t.Fatalf("%s: not drawn", name)
@@ -102,5 +105,18 @@ func BenchmarkFestive(b *testing.B) {
 				f.Render(now.Add(time.Duration(i) * 50 * time.Millisecond))
 			}
 		})
+	}
+}
+
+func TestCardPanicIsContained(t *testing.T) {
+	c, err := New(json.RawMessage(`{"type":"festive","scenes":["tree"]}`), Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	festiveScenes["tree"] = func(*canvas, *scene) { panic("boom") }
+	defer func() { festiveScenes["tree"] = treeScene }()
+	f, next := c.Render(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	if f == nil || !next.After(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatal("no frame after a panic")
 	}
 }
