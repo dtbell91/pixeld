@@ -45,7 +45,7 @@ window onto the sky:
   odd shooting star on clear nights.
 - `cloud` (%) sets how many clouds there are; they drift with `wind` / `bearing`, and are lit pink at sunrise
   and sunset. Rain, snow, sleet and hail fall harder with `rate` (expected in the next hour) and slant with the
-  wind; storms flash with lightning at random. Streaks of wind from 22 km/h; leaves (petals in spring) in a
+  wind, from the bottom of the clouds where there is one overhead and from the top of the sky between them; storms flash with lightning at random. Streaks of wind from 22 km/h; leaves (petals in spring) in a
   gale. `uv` grows the sun's halo and rays. Hot days shimmer near the ground, frosty ground glints, wet
   ground has puddles.
 - Under the sky, in turn: the temperature (with a bar along the bottom showing it between today's `low` and
@@ -57,9 +57,12 @@ How the strip is shown: `pages` (which, in what order: `temperature`, `warnings`
 `wind`, `uv`, `fire`, `sun`; default all), `temp_seconds` (6), `page_seconds` (4), `transition` (0.35 s slide). Each
 time the card comes back on screen it shows the first page and then carries on where it left off, so a short
 playlist turn still gets through every page over a few turns (`restart_pages: true` always starts again).
+`layout`: `bottom` (default) the sky on top and the strip under it, `top` the strip on top and the sky and ground
+under it, `overlay` the sky filling the panel with the strip drawn over its lower part, outlined.
 
 A `clock` card with a `weather` spec draws the same live scene behind the time: sky and ground on top, the time
-under them, the date over the horizon.
+under them, the date over the horizon. Its `layout` moves the time above the scene (`top`) or over it (`overlay`,
+the date above the time).
 
 The forecast card shows up to three `days` (condition, high, low, rain chance as a bar, day name), with the
 icons animating live and today's icon turning to night after sunset. `page_seconds` (4) sets how long the highs and lows, then the days

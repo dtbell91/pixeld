@@ -316,6 +316,9 @@ type rainOpts struct {
 	seed           int
 	head, tail     col
 	alpha          float64
+	// from, if set, is where a drop starting down at column x (at row y0, slanting) at time t starts falling:
+	// row y0 or lower (under a cloud). It falls the same distance in the same time, out of sight below y1.
+	from func(x, slant, t float64) float64
 }
 
 func (c *canvas) rain(t float64, o rainOpts) {
@@ -333,9 +336,15 @@ func (c *canvas) rain(t float64, o rainOpts) {
 		sp := o.speed * (0.75 + 0.5*near)
 		bright := (0.65 + 0.35*near) * o.alpha
 		cycle := t*sp/fall + float64(h>>16&0xFF)/256
-		y := o.y0 + frac(cycle)*fall
 		// each fall starts at a new place along the width
 		x := o.x0 + (float64(i)+0.5)*w/float64(o.n) + (unit(o.seed+int(math.Floor(cycle)), i)-0.5)*w/float64(o.n)
+		y := o.y0 + frac(cycle)*fall
+		if o.from != nil {
+			y += o.from(x, o.slant, t-frac(cycle)*fall/sp) - o.y0
+			if y-o.length > o.y1+o.length { // fallen out of sight
+				continue
+			}
+		}
 		for row := int(math.Floor(y - o.length)); row <= int(math.Ceil(y)); row++ {
 			if float64(row) > o.y1 {
 				continue
@@ -369,6 +378,7 @@ type snowOpts struct {
 	drift, sway    float64 // px per second sideways (wind); sway amplitude
 	seed           int
 	wrap           bool
+	from           func(x, slant, t float64) float64 // as rainOpts.from (row y0-1 the top)
 }
 
 func (c *canvas) snow(t float64, o snowOpts) {
@@ -382,12 +392,22 @@ func (c *canvas) snow(t float64, o snowOpts) {
 			sp *= 1.6
 		}
 		cycle := t*sp/fall + float64(h>>16&0xFF)/256
-		x := o.x0 + (float64(i)+0.5)*w/float64(o.n) + (unit(o.seed+int(math.Floor(cycle)), i)-0.5)*w/float64(o.n)
-		x += o.sway*math.Sin(tau*(t*0.35*(1+float64(h>>4&3)*0.2)+float64(h>>4&0xFF)/256)) + o.drift*frac(cycle)*fall/sp
+		x0 := o.x0 + (float64(i)+0.5)*w/float64(o.n) + (unit(o.seed+int(math.Floor(cycle)), i)-0.5)*w/float64(o.n)
+		sway := func(t float64) float64 {
+			return o.sway * math.Sin(tau*(t*0.35*(1+float64(h>>4&3)*0.2)+float64(h>>4&0xFF)/256))
+		}
+		x := x0 + sway(t) + o.drift*frac(cycle)*fall/sp
 		if o.wrap {
 			x = o.x0 + math.Mod(math.Mod(x-o.x0, w)+w, w)
 		}
 		y := o.y0 - 1 + frac(cycle)*fall
+		if o.from != nil {
+			t0 := t - frac(cycle)*fall/sp
+			y += o.from(x0+sway(t0), 0, t0) - (o.y0 - 1)
+			if y > o.y1+1 {
+				continue
+			}
+		}
 		a := clamp01(o.y1 + 1 - y)
 		c.dot(x, y, col{245, 248, 255}, a, false, true)
 		if big {

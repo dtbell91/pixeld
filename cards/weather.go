@@ -36,6 +36,10 @@ type WeatherSpec struct {
 	Warnings  int      `json:"warnings"`   // weather warnings in force
 	// Lights: fairy lights strung across the top of the sky (for the festive season), in the day's colours.
 	Lights bool `json:"lights"`
+	// Layout: where the info strip goes. "bottom" (default): the sky on top, the strip under it; "top": the strip
+	// on top, the sky and ground under it; "overlay": the sky fills the panel and the strip is drawn over its lower
+	// part, outlined.
+	Layout string `json:"layout"`
 
 	// How the info strip under the sky is shown. Pages are named (see pageOrder); left out: all of them, in that
 	// order (each only when there is data for it).
@@ -88,10 +92,29 @@ func normCond(s string) string {
 }
 
 const (
-	groundY   = 18 // the horizon: sky above, two rows of ground, the info strip from row 20
-	stripY    = 20
-	stripRows = panel.Size - stripY
+	groundY   = 18 // the horizon of the split layouts: sky above, two rows of ground, the info strip in the rest
+	stripRows = 12 // the info strip's height
 )
+
+// layout is where the parts of a weather scene go.
+type layout struct {
+	gy      int  // the horizon (first row of ground) in the sky as drawn
+	shift   int  // rows the sky and ground are moved down once drawn (the strip on top)
+	stripY  int  // the info strip's first row
+	overlay bool // the strip is drawn over the sky, outlined
+}
+
+func layoutFor(name string) (layout, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "", "bottom":
+		return layout{gy: groundY, stripY: groundY + 2}, nil
+	case "top":
+		return layout{gy: groundY, shift: stripRows, stripY: 0}, nil
+	case "overlay":
+		return layout{gy: panel.Size - 2, stripY: panel.Size - 2 - stripRows, overlay: true}, nil
+	}
+	return layout{}, fmt.Errorf("unknown layout %q (bottom, top, overlay)", name)
+}
 
 type Weather struct {
 	spec    WeatherSpec
@@ -107,6 +130,7 @@ type Weather struct {
 	clouds  []cloud
 	pages   []page
 	slide   float64 // seconds for a page to slide out and the next in
+	lay     layout
 
 	// The info strip: the page showing, since when, and (coming back on screen) the page to carry on with
 	// after the first one (-1: just the next).
@@ -132,6 +156,11 @@ type page struct {
 
 func NewWeather(spec WeatherSpec) (*Weather, error) {
 	w := &Weather{spec: spec, loc: time.UTC, cond: normCond(spec.Condition), view: 1}
+	lay, err := layoutFor(spec.Layout)
+	if err != nil {
+		return nil, fmt.Errorf("weather: %w", err)
+	}
+	w.lay = lay
 	if spec.TZ != "" {
 		l, err := time.LoadLocation(spec.TZ)
 		if err != nil {
@@ -276,7 +305,7 @@ func (w *Weather) Render(now time.Time) (*panel.Frame, time.Time) {
 	c := &w.cv
 	*c = canvas{}
 	t := float64(now.UnixMilli()%(1<<40)) / 1000
-	w.drawSky(c, now, t)
+	w.drawScene(c, now, t)
 	w.drawStrip(c, now)
 	return c.frame(), now.Add(50 * time.Millisecond)
 }
@@ -322,9 +351,53 @@ func (w *Weather) skyX(ha, ha0 float64) float64 {
 	return 16 + w.view*14.5*ha/ha0
 }
 
-func skyY(elev, peak float64) float64 {
+func (w *Weather) skyY(elev, peak float64) float64 {
 	peak = math.Max(peak, 12)
-	return groundY - 1.5 - (groundY-7.5)*clamp01(elev/peak)
+	gy := float64(w.lay.gy)
+	return gy - 1.5 - (gy-7.5)*clamp01(elev/peak)
+}
+
+// drawScene draws the sky and ground where the layout puts them.
+func (w *Weather) drawScene(c *canvas, now time.Time, t float64) {
+	w.drawSky(c, now, t)
+	if n := w.lay.shift; n > 0 {
+		for y := w.lay.gy + 1; y >= 0; y-- {
+			if y+n < panel.Size {
+				c[y+n] = c[y]
+			}
+		}
+		for y := 0; y < n; y++ {
+			c[y] = [panel.Size]col{}
+		}
+	}
+}
+
+// cloudAt is where a cloud is at time t (its centre).
+func (w *Weather) cloudAt(cl cloud, t float64) (x, y float64) {
+	span := float64(panel.Size) + 4.4*cl.u
+	x = -2.2*cl.u + frac(cl.x0+t*w.windVX*0.055*cl.speed/span)*span
+	return x, cl.y + 0.4*math.Sin(t*0.4+cl.x0*9)
+}
+
+// fallFrom is where precipitation starting down at column x at time t comes from: just inside the bottom of the
+// nearer cloud over it, or (no cloud there) the top of the sky.
+func (w *Weather) fallFrom(top float64) func(x, slant, t float64) float64 {
+	return func(x, slant, t float64) float64 {
+		from := top
+		for _, cl := range w.clouds {
+			if cl.far {
+				continue
+			}
+			cx, cy := w.cloudAt(cl, t)
+			bottom := cy + 0.85*cl.u
+			at := x + slant*(bottom-top)
+			at = math.Mod(math.Mod(at+1, 34)+34, 34) - 1 // the drops wrap across the panel
+			if math.Abs(at-cx) < 1.25*cl.u && bottom-1 > from {
+				from = bottom - 1
+			}
+		}
+		return from
+	}
 }
 
 func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
@@ -347,10 +420,11 @@ func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
 	flash := 0.0
 	var boltPts [][2]float64
 	if w.cond == "storm" {
-		flash, boltPts = lightning(t)
+		flash, boltPts = lightning(t, float64(w.lay.gy))
 	}
-	for y := 0; y < groundY; y++ {
-		k := lerpc(sky.top, sky.bottom, float64(y)/float64(groundY-1))
+	gy := w.lay.gy
+	for y := 0; y < gy; y++ {
+		k := lerpc(sky.top, sky.bottom, float64(y)/float64(gy-1))
 		if flash > 0 {
 			k = lerpc(k, col{70, 62, 120}, flash*0.5*(1-float64(y)/30))
 		}
@@ -363,7 +437,7 @@ func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
 	if dark > 0 && w.cover < 0.95 {
 		n := int(14 * (1 - w.cover*0.6))
 		for i := 0; i < n; i++ {
-			x, y := int(mix(91, i)%32), int(mix(92, i)%uint32(groundY-3))
+			x, y := int(mix(91, i)%32), int(mix(92, i)%uint32(gy-3))
 			c.twinkle(x, y, 0.15+unit(93, i)*0.35, unit(94, i), t, dark*(0.5+0.5*unit(95, i)))
 		}
 		if w.cover < 0.6 {
@@ -387,8 +461,8 @@ func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
 	if lit := 0.5 * (1 - math.Cos(tau*age)); lit > 0.04 {
 		mha := moonHA(s, age)
 		me := moonElev(mha, w.lat)
-		mx, my := w.skyX(mha, 90), skyY(me, 90-math.Abs(w.lat))
-		if s.elev > -3 && math.Hypot(mx-w.skyX(s.ha, s.ha0), my-skyY(s.elev, s.peak)) < 10 {
+		mx, my := w.skyX(mha, 90), w.skyY(me, 90-math.Abs(w.lat))
+		if s.elev > -3 && math.Hypot(mx-w.skyX(s.ha, s.ha0), my-w.skyY(s.elev, s.peak)) < 10 {
 			me = -90 // lost in the sun's glare
 		}
 		if me > -3 {
@@ -426,7 +500,7 @@ func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
 		if w.cond == "fog" {
 			alpha *= 0.5
 		}
-		c.sun(w.skyX(s.ha, s.ha0), skyY(s.elev, s.peak), st, t*0.22, 0.5+0.5*math.Sin(t*1.7), alpha)
+		c.sun(w.skyX(s.ha, s.ha0), w.skyY(s.elev, s.peak), st, t*0.22, 0.5+0.5*math.Sin(t*1.7), alpha)
 	}
 
 	// clouds drift with the wind, lit by the sky: pink at sunrise and sunset, dim at night
@@ -434,13 +508,11 @@ func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
 	light := 0.32 + 0.68*day
 	drift := w.windVX * 0.055 // px per second
 	draw := func(cl cloud, flash float64) {
-		span := float64(panel.Size) + 4.4*cl.u
-		x := -2.2*cl.u + frac(cl.x0+t*drift*cl.speed/span)*span
+		x, y := w.cloudAt(cl, t)
 		pal := cl.pal.dim(light)
 		pal.light = lerpc(pal.light, col{255, 160, 140}, tint)
 		pal.shadow = lerpc(pal.shadow, col{120, 60, 90}, tint*0.7)
-		bob := 0.4 * math.Sin(t*0.4+cl.x0*9)
-		c.puff(x, cl.y+bob, cl.u, pal, flash, 1)
+		c.puff(x, y, cl.u, pal, flash, 1)
 	}
 	for _, cl := range w.clouds {
 		if cl.far {
@@ -448,25 +520,30 @@ func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
 		}
 	}
 
-	// precipitation falls from under the nearer clouds
+	// precipitation falls from the bottom of the nearer clouds where there is one overhead, and from the top of
+	// the sky between them (hidden behind the clouds, which are drawn over it)
 	slant := clampf(w.windVX*0.012, -0.9, 0.9)
 	if precipCond(w.cond) {
 		r := w.rate
-		n := int(clampf(math.Round(4+7*math.Log1p(r)), 4, 24))
+		// as many drops in view under the clouds as when they all fell from row 8, though they now fall further
+		n := int(clampf(math.Round(4+7*math.Log1p(r)), 4, 24) * (float64(gy) + 2) / 12)
+		ground := float64(gy)
 		switch w.cond {
 		case "rain", "pouring", "storm":
-			c.rain(t, rainOpts{x0: -1, x1: 33, y0: 8, y1: groundY - 0.5, n: n, speed: 15 + 6*math.Log1p(r),
-				length: 2.2 + 0.6*math.Log1p(r), slant: slant, splash: true, wrap: true, seed: 1, alpha: 0.75 + 0.25*day})
+			l := 2.2 + 0.6*math.Log1p(r)
+			c.rain(t, rainOpts{x0: -1, x1: 33, y0: -l, y1: ground - 0.5, n: n, speed: 15 + 6*math.Log1p(r),
+				length: l, slant: slant, splash: true, wrap: true, seed: 1, alpha: 0.75 + 0.25*day,
+				from: w.fallFrom(-l)})
 		case "sleet":
-			c.rain(t, rainOpts{x0: -1, x1: 33, y0: 7, y1: groundY - 0.5, n: n * 2 / 3, speed: 15, length: 2.2,
-				slant: slant, splash: true, wrap: true, seed: 5})
-			c.snow(t, snowOpts{x0: 0, x1: 32, y0: 8, y1: groundY - 1, n: n / 2, speed: 3.5, drift: w.windVX * 0.04,
-				sway: 1, seed: 6, wrap: true})
+			c.rain(t, rainOpts{x0: -1, x1: 33, y0: -2.2, y1: ground - 0.5, n: n * 2 / 3, speed: 15, length: 2.2,
+				slant: slant, splash: true, wrap: true, seed: 5, from: w.fallFrom(-2.2)})
+			c.snow(t, snowOpts{x0: 0, x1: 32, y0: 0, y1: ground - 1, n: n / 2, speed: 3.5, drift: w.windVX * 0.04,
+				sway: 1, seed: 6, wrap: true, from: w.fallFrom(-1)})
 		case "snow":
-			c.snow(t, snowOpts{x0: 0, x1: 32, y0: 8, y1: groundY - 1, n: n + 2, speed: 2.6, drift: w.windVX * 0.05,
-				sway: 1.1, seed: 2, wrap: true})
+			c.snow(t, snowOpts{x0: 0, x1: 32, y0: 0, y1: ground - 1, n: n + 2, speed: 2.6, drift: w.windVX * 0.05,
+				sway: 1.1, seed: 2, wrap: true, from: w.fallFrom(-1)})
 		case "hail":
-			c.hail(t, 1, 31, 9, groundY-1, n, 0.55, 3)
+			c.hail(t, 1, 31, 0, ground-1, n, 0.55*8/(ground-1), 3)
 		}
 	}
 	if len(boltPts) > 0 && flash > 0.3 {
@@ -479,7 +556,8 @@ func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
 	}
 
 	if w.cond == "fog" {
-		c.fog(t*(1.2+math.Abs(drift)*0.6), 0, 31, [][2]float64{{9.5, 0.9}, {12, 0.9}, {14.5, 0.9}, {16.8, 0.9}},
+		g := float64(gy - groundY)
+		c.fog(t*(1.2+math.Abs(drift)*0.6), 0, 31, [][2]float64{{9.5 + g, 0.9}, {12 + g, 0.9}, {14.5 + g, 0.9}, {16.8 + g, 0.9}},
 			scalec(col{190, 195, 210}, 0.45+0.55*day), 1)
 	}
 
@@ -502,7 +580,7 @@ func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
 			if dir < 0 {
 				hx = 37 - p*lane
 			}
-			y := 3 + float64(mix(33, i)%12) + float64(i%2)
+			y := 3 + float64(mix(33, i)%uint32(gy-6)) + float64(i%2)
 			c.gust(hx, y, 6+unit(34, i)*5, t*1.4, dir, (0.35+0.35*day)*clamp01((windy-18)/10), col{200, 230, 255})
 		}
 	}
@@ -521,7 +599,7 @@ func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
 				if dir < 0 {
 					x = 36 - p*lane
 				}
-				y := 9 + 4*float64(i) + 2.5*math.Sin(t*2.3+float64(i)*2)
+				y := 9 + float64(gy-groundY) + 4*float64(i) + 2.5*math.Sin(t*2.3+float64(i)*2)
 				a := t*4 + float64(i)
 				for k := -1; k <= 1; k++ {
 					c.dot(x+math.Cos(a)*float64(k)*0.9, y+math.Sin(a)*float64(k)*0.9, scalec(leafCols[k+1], 0.4+0.6*day),
@@ -534,8 +612,8 @@ func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
 	// heat shimmer near the ground on a hot day
 	if w.spec.Temp != nil && toC(*w.spec.Temp, w.spec.Unit) >= 32 && s.elev > 5 && !precipCond(w.cond) {
 		heat := clamp01((toC(*w.spec.Temp, w.spec.Unit) - 30) / 8)
-		for y := 11; y < groundY; y++ {
-			off := heat * 0.6 * math.Sin(t*5+float64(y)*1.4) * float64(y-10) / 7
+		for y := gy - 7; y < gy; y++ {
+			off := heat * 0.6 * math.Sin(t*5+float64(y)*1.4) * float64(y-gy+8) / 7
 			row := c[y]
 			for x := 0; x < panel.Size; x++ {
 				sx := float64(x) + off
@@ -557,7 +635,7 @@ func (w *Weather) drawSky(c *canvas, now time.Time, t float64) {
 }
 
 // lightning returns how bright the sky flashes now (0 most of the time) and the bolt's path.
-func lightning(t float64) (float64, [][2]float64) {
+func lightning(t float64, ground float64) (float64, [][2]float64) {
 	const every = 4.5
 	win := int(math.Floor(t / every))
 	if unit(71, win) > 0.7 {
@@ -586,8 +664,8 @@ func lightning(t float64) (float64, [][2]float64) {
 	x := 6 + unit(73, win)*20
 	pts := [][2]float64{{x, 8}}
 	y := 8.0
-	for k := 0; y < groundY-0.5; k++ {
-		y = math.Min(groundY-0.5, y+2.2+unit(74+k, win)*1.5)
+	for k := 0; y < ground-0.5; k++ {
+		y = math.Min(ground-0.5, y+2.2+unit(74+k, win)*1.5)
 		x += (unit(80+k, win) - 0.5) * 4.5
 		pts = append(pts, [2]float64{x, y})
 	}
@@ -611,21 +689,21 @@ func (w *Weather) drawGround(c *canvas, now time.Time, t, day float64) {
 	}
 	g = scalec(g, 0.3+0.7*day)
 	for x := 0; x < panel.Size; x++ {
-		c[groundY][x] = g
-		c[groundY+1][x] = scalec(g, 0.35)
+		c[w.lay.gy][x] = g
+		c[w.lay.gy+1][x] = scalec(g, 0.35)
 	}
 	if snowy || frosty { // glints in the frost/snow
 		for i := 0; i < 3; i++ {
 			life := int(math.Floor(t/0.9 + float64(i)/3))
 			p := frac(t/0.9 + float64(i)/3)
 			x := int(mix(61+i, life) % 32)
-			c.glow(x, groundY, col{255, 255, 255}, math.Sin(math.Pi*p)*0.8)
+			c.glow(x, w.lay.gy, col{255, 255, 255}, math.Sin(math.Pi*p)*0.8)
 		}
 	}
 	if wet { // puddles catch the light
 		for i := 0; i < 4; i++ {
 			x := int(mix(65, i) % 32)
-			c.glow(x, groundY+1, scalec(col{90, 130, 200}, 0.3+0.7*day), 0.25+0.2*math.Sin(t*3+float64(i)))
+			c.glow(x, w.lay.gy+1, scalec(col{90, 130, 200}, 0.3+0.7*day), 0.25+0.2*math.Sin(t*3+float64(i)))
 		}
 	}
 }
@@ -957,9 +1035,34 @@ func (w *Weather) drawStrip(c *canvas, now time.Time) {
 		}
 	}
 	shift := int(math.Round(off * float64(stripRows)))
-	w.blitPage(c, w.page, now, -shift)
+	var ink canvas
+	w.blitPage(&ink, w.page, now, -shift)
 	if shift > 0 {
-		w.blitPage(c, w.nextPage(), now, stripRows-shift)
+		w.blitPage(&ink, w.nextPage(), now, stripRows-shift)
+	}
+	c.inkOver(&ink, w.lay.overlay)
+}
+
+// inkOver puts what is drawn on ink (black: nothing) over c; outlined, each pixel next to it is darkened so it
+// reads against the scene behind.
+func (c *canvas) inkOver(ink *canvas, outlined bool) {
+	var zero col
+	for y := 0; y < panel.Size; y++ {
+		for x := 0; x < panel.Size; x++ {
+			if ink[y][x] != zero {
+				c[y][x] = ink[y][x]
+				continue
+			}
+			if !outlined {
+				continue
+			}
+			for d := 0; d < 9; d++ {
+				if qx, qy := x+d%3-1, y+d/3-1; inside(qx, qy) && ink[qy][qx] != zero {
+					c[y][x] = scalec(c[y][x], 0.35)
+					break
+				}
+			}
+		}
 	}
 }
 
@@ -969,8 +1072,8 @@ func (w *Weather) blitPage(c *canvas, i int, now time.Time, dy int) {
 	var p canvas
 	w.pages[i].draw(&p, now)
 	for y := 0; y < stripRows; y++ {
-		ty := stripY + y + dy
-		if ty < stripY || ty >= panel.Size {
+		ty := w.lay.stripY + y + dy
+		if ty < w.lay.stripY || ty >= w.lay.stripY+stripRows {
 			continue
 		}
 		for x := 0; x < panel.Size; x++ {

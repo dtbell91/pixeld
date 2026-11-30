@@ -20,6 +20,10 @@ type ClockSpec struct {
 	// the time, from this weather card spec.
 	// The scene takes the top of the panel, the time the strip under it and the date sits over the horizon.
 	Weather *WeatherSpec `json:"weather"`
+	// Layout, with a weather background: "bottom" (default): the scene on top, the time under it; "top": the
+	// time on top, the scene under it (the date over its horizon); "overlay": the scene fills the panel, the time
+	// and date drawn over it.
+	Layout string `json:"layout"`
 }
 
 type Clock struct {
@@ -50,6 +54,7 @@ func NewClock(spec ClockSpec) (*Clock, error) {
 			ws.TZ = spec.TZ
 		}
 		ws.Pages = []string{}
+		ws.Layout = spec.Layout
 		w, err := NewWeather(ws)
 		if err != nil {
 			return nil, fmt.Errorf("clock: %w", err)
@@ -81,6 +86,10 @@ func (c *Clock) Render(now time.Time) (*panel.Frame, time.Time) {
 	x := (panel.Size - w) / 2
 	y, dateY := 6, 21
 	switch {
+	case c.sky != nil && c.sky.lay.overlay: // over the scene: the time low in the sky, the date above it
+		y, dateY = 18, 11
+	case c.sky != nil && c.sky.lay.shift > 0: // the time above the scene, the date just above its horizon
+		y, dateY = 1, groundY-6+c.sky.lay.shift
 	case c.sky != nil: // the time in the strip under the scene, the date just above the horizon
 		y, dateY = 21, groundY-6
 	case c.spec.Date == "none":
@@ -137,7 +146,7 @@ func (c *Clock) Render(now time.Time) (*panel.Frame, time.Time) {
 func (c *Clock) overSky(ink *panel.Frame, now time.Time) *panel.Frame {
 	cv := &c.cv
 	*cv = canvas{}
-	c.sky.drawSky(cv, now, float64(now.UnixMilli()%(1<<40))/1000)
+	c.sky.drawScene(cv, now, float64(now.UnixMilli()%(1<<40))/1000)
 	out := cv.frame()
 	var zero RGB
 	for y := 0; y < panel.Size; y++ {

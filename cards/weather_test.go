@@ -2,6 +2,7 @@ package cards
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -150,3 +151,35 @@ func TestWeatherPages(t *testing.T) {
 }
 
 func ptr(v float64) *float64 { return &v }
+
+func TestLayoutsAndFallFrom(t *testing.T) {
+	for _, l := range []string{"bottom", "top", "overlay"} {
+		for _, spec := range []string{
+			`{"type":"weather","condition":"pouring","temperature":20,"wind":40,"layout":"` + l + `"}`,
+			`{"type":"clock","weather":{"condition":"snowy","temperature":-2},"layout":"` + l + `"}`,
+		} {
+			c, err := New(json.RawMessage(spec), Env{})
+			if err != nil {
+				t.Fatalf("%s: %v", spec, err)
+			}
+			now := time.Date(2026, 12, 8, 2, 0, 0, 0, time.UTC)
+			for i := 0; i < 60; i++ {
+				c.Render(now.Add(time.Duration(i) * 50 * time.Millisecond))
+			}
+		}
+	}
+	if _, err := New(json.RawMessage(`{"type":"weather","condition":"sunny","layout":"sideways"}`), Env{}); err == nil {
+		t.Fatal("unknown layout accepted")
+	}
+	// rain starts under a cloud where there is one, at the top of the sky where there isn't
+	w, _ := NewWeather(WeatherSpec{Condition: "rainy"})
+	w.clouds = []cloud{{x0: 0.5, y: 6, u: 4, speed: 0}}
+	cx, cy := w.cloudAt(w.clouds[0], 0)
+	from := w.fallFrom(-2)
+	if got := from(cx, 0, 0); math.Abs(got-(cy+0.85*4-1)) > 1e-9 {
+		t.Fatalf("under the cloud: from %.2f, cloud bottom %.2f", got, cy+0.85*4)
+	}
+	if got := from(math.Mod(cx+16, 32), 0, 0); got != -2 {
+		t.Fatalf("clear of the cloud: from %.2f", got)
+	}
+}

@@ -192,7 +192,7 @@ func (c *canvas) miniIcon(cond string, cx, cy, t float64) {
 	case "rain", "pouring", "sleet", "storm":
 		f := 0.0
 		if cond == "storm" {
-			f, _ = lightning(t)
+			f, _ = lightning(t, groundY)
 		}
 		n := 3
 		if cond == "pouring" {
